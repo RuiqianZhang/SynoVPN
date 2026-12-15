@@ -117,7 +117,7 @@ def main():
         for name,content in notices.items():add(tar,'licenses/go/'+name,content)
     info=f'''package="SynoVPN"
 displayname="SynoVPN"
-version="0.5.0-11"
+version="0.5.0-13"
 description="DSM session authenticated per-user certificate IKEv2 device portal. Preview release: NAS validation required."
 arch="{metadata}"
 os_min_ver="{min_dsm}"
@@ -133,13 +133,17 @@ silent_upgrade="yes"
 silent_uninstall="no"
 '''
     tag=f'{args.target}-{metadata}' if args.target else args.arch
-    dist=ROOT/'dist';dist.mkdir(exist_ok=True);spk=dist/f'SynoVPN-0.5.0-11-{tag}.spk'
+    dist=ROOT/'dist';dist.mkdir(exist_ok=True);spk=dist/f'SynoVPN-0.5.0-13-{tag}.spk'
     with tarfile.open(spk,'w',format=tarfile.USTAR_FORMAT) as tar:
         add(tar,'INFO',info.encode());add(tar,'package.tgz',data.getvalue())
         add(tar,'PACKAGE_ICON.PNG',png(64));add(tar,'PACKAGE_ICON_256.PNG',png(256))
         for f in sorted((ROOT/'packaging').rglob('*')):
             if f.is_file() and f.relative_to(ROOT/'packaging').parts[0] not in ('ui','engine'):
-                add(tar,f.relative_to(ROOT/'packaging').as_posix(),f.read_bytes().replace(b'\r\n',b'\n'),f.parent.name=='scripts')
+                name=f.relative_to(ROOT/'packaging').as_posix()
+                content=f.read_bytes().replace(b'\r\n',b'\n')
+                add(tar,name,content,f.parent.name=='scripts' or f.suffix=='.sh')
+                if name=='WIZARD_UIFILES/install_uifile.sh':
+                    add(tar,'WIZARD_UIFILES/upgrade_uifile.sh',content,True)
     digest=hashlib.sha256(spk.read_bytes()).hexdigest();spk.with_suffix('.spk.sha256').write_text(f'{digest}  {spk.name}\n')
     print(spk)
 

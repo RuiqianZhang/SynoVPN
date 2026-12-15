@@ -154,6 +154,11 @@ func initialize(args []string) error {
 	if e := c.Validate(); e != nil {
 		return e
 	}
+	if *frontend {
+		if err := validateInstall(c); err != nil {
+			return err
+		}
+	}
 	if e := os.MkdirAll(filepath.Dir(*path), 0755); e != nil {
 		return e
 	}

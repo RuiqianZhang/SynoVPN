@@ -12,13 +12,31 @@ mkdir -p "$BASE/etc"
 chmod 0755 "$BASE/etc"
 chmod 0700 "$BASE/var/log"
 if [ ! -f "$BASE/etc/config.json" ]; then
+    # Checkbox keys contain only numeric GIDs. Never evaluate a group name as shell code.
+    groups=${wizard_groups:-}
+    if [ -z "$groups" ] && [ -r /etc/group ]; then
+        groups=$(awk -F: '
+            $3 ~ /^[0-9]+$/ && !seen[$3]++ {
+                checked=ENVIRON["wizard_gid_" $3]
+                if (checked ~ /^(true|on|yes|1)$/ && $1 !~ /,/ && $1 != "") {
+                    printf "%s%s", sep, $1
+                    sep=","
+                }
+            }' /etc/group)
+    fi
+    if [ -z "$groups" ]; then
+        if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+            echo "请至少选择一个有效的 DSM 用户组。" > "$SYNOPKG_TEMP_LOGFILE"
+        fi
+        exit 1
+    fi
     "$BASE/target/bin/synovpn" init \
         --frontend-only \
         --domain "${wizard_domain:?VPN domain is required}" \
         --origin "${wizard_origin:?DSM HTTPS origin is required}" \
         --routes "${wizard_routes:?Internal routes are required}" \
         --dns "${wizard_dns:?DNS is required}" \
-        --groups "${wizard_groups:-users}" \
+        --groups "$groups" \
         --pool "${wizard_pool:-10.77.0.0/24}"
 fi
 exit 0

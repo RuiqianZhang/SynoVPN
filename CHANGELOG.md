@@ -1,3 +1,7 @@
+# 0.5.0-13：安装向导自动检测与升级配置保留
+
+首次安装自动预填内网 DSM 地址、网段和 DNS，推荐不冲突的地址池，支持多选本地用户组。升级保留已有配置。包含 Windows 已有 VPN 配置更新支持。详见 [安装说明](docs/INSTALL.md)。
+
 # 0.5.0-11：Android 扫码直接领取 strongSwan 配置（待真机验收）
 
 - Android 扫码页默认领取 .sswan，使用官方 application/vnd.strongswan.profile MIME，无需 ZIP 解压；可选 ZIP 备用方式。
