@@ -12,6 +12,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 	"synovpn/internal/auth"
+	"synovpn/internal/profile"
 	"synovpn/internal/secure"
 )
 
@@ -120,6 +121,11 @@ func (a *App) claimEnrollment(w http.ResponseWriter, r *http.Request) {
 		enrollmentError(w, 400, "领取请求无效。")
 		return
 	}
+	format := r.PostForm.Get("format")
+	if len(r.PostForm["format"]) > 1 || (format != "" && format != "strongswan") {
+		enrollmentError(w, 400, "不支持的领取格式。")
+		return
+	}
 	token := r.PostForm.Get("claim")
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil || len(raw) != 32 || len(token) != 43 || strings.TrimSpace(token) != token {
@@ -143,9 +149,21 @@ func (a *App) claimEnrollment(w http.ResponseWriter, r *http.Request) {
 		enrollmentError(w, code, err.Error())
 		return
 	}
+	var importPassword string
+	if format == "strongswan" {
+		f, importPassword, err = profile.AndroidImport(f)
+		if err != nil {
+			enrollmentError(w, 409, "此二维码不支持 Android strongSwan 导入，请为 Android 设备重新生成二维码。")
+			return
+		}
+	}
 	if err = a.DB.Audit(grant.Owner, "phone-download", grant.Device); err != nil {
 		enrollmentError(w, 500, "记录领取失败，请重新生成二维码。")
 		return
+	}
+	if importPassword != "" {
+		// Only sent with the consumed capability's same-origin private response.
+		w.Header().Set("X-SynoVPN-Import-Password", importPassword)
 	}
 	writeProfile(w, f)
 }

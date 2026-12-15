@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	pkcs12 "software.sslmate.com/src/go-pkcs12"
+	"synovpn/internal/pki"
 	"synovpn/internal/store"
 )
 
@@ -300,5 +302,70 @@ func TestLANEnrollmentUsesNASAddressButKeepsVPNDomain(t *testing.T) {
 				t.Fatal("Android VPN domain changed")
 			}
 		}
+	}
+}
+
+func claimFormat(a *App, token, origin, format string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/api/enroll/claim", strings.NewReader(url.Values{"claim": {token}, "format": {format}}.Encode()))
+	r.Header.Set("Origin", origin)
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, r)
+	return w
+}
+
+func TestAndroidDirectStrongSwanClaimIsScopedAndSingleUse(t *testing.T) {
+	a, _ := app(t)
+	w := req(a, "POST", "/api/devices", "alice", `{"name":"direct Android","platform":"android"}`)
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var d store.Device
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	token := grant(t, a, d.ID)
+	if w = claimFormat(a, token, "https://wrong.example", "strongswan"); w.Code != 403 {
+		t.Fatal("wrong origin allowed")
+	}
+	if w = claimFormat(a, token, a.C.Origin, "unknown"); w.Code != 400 {
+		t.Fatal("unknown format allowed")
+	}
+	w = claimFormat(a, token, a.C.Origin, "strongswan")
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/vnd.strongswan.profile" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w.Header().Get("Content-Length") != strconv.Itoa(w.Body.Len()) || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("unsafe response framing/cache")
+	}
+	password := w.Header().Get("X-SynoVPN-Import-Password")
+	if password == "" {
+		t.Fatal("missing certificate import password")
+	}
+	var p struct {
+		Type  string
+		Local struct{ ID, P12 string }
+	}
+	if json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Type != "ikev2-cert" || p.Local.ID != pki.DNSIdentity(d.ID) {
+		t.Fatal("wrong device profile")
+	}
+	pfx, err := base64.StdEncoding.DecodeString(p.Local.P12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := a.DB.Get("alice", d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cert, _, err := pkcs12.DecodeChain(pfx, password)
+	if err != nil || !bytes.Equal(cert.Raw, stored.Certificate) {
+		t.Fatal("wrong certificate or password")
+	}
+	if w = claimFormat(a, token, a.C.Origin, "strongswan"); w.Code != 403 || w.Header().Get("X-SynoVPN-Import-Password") != "" {
+		t.Fatal("token reused")
+	}
+	ios := phone(t, a)
+	if w = claimFormat(a, grant(t, a, ios.ID), a.C.Origin, "strongswan"); w.Code != 409 || w.Header().Get("X-SynoVPN-Import-Password") != "" {
+		t.Fatal("non-Android profile released as strongSwan")
 	}
 }

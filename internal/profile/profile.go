@@ -115,6 +115,14 @@ func Generate(c config.Config, d store.Device, keyDER, serverCA, clientCA []byte
 	metadata, _ := json.MarshalIndent(map[string]any{"name": "SynoVPN-" + d.ID, "server": c.Domain, "device_id": d.ID, "local_identifier": pki.DNSIdentity(d.ID), "certificate_serial": d.Serial, "certificate_import_password": importPassword, "routes": c.TrafficRoutes(), "dns": c.DNS}, "", "  ")
 	instructions := "设备：" + d.Name + "\r\n使用设备证书连接，无需 VPN 用户名或密码。配置含私钥，请勿分享，安装后删除下载副本。\r\n\r\nWindows：解压后双击 install-windows.cmd，点击 UAC 管理员授权，核对两个 CA 的指纹并确认安装。脚本创建机器证书认证的 IKEv2 配置；之后直接从系统 VPN 连接。相同 NAS 签发的其他有效设备证书已存在时，脚本会停止，需先解绑并手动移除旧证书，避免选错身份。\r\n\r\nAndroid：先从安全设置导入 SynoVPN-Device.p12，导入用途选择 VPN/应用；导入密码见 certificate.json 的 certificate_import_password。这仅用于首次证书导入，并非 VPN 登录密码。另安装 SynoVPN-Server-CA.cer。添加 IKEv2/IPSec RSA，选择导入的客户端证书及服务器 CA；服务器/远程标识填 " + c.Domain + "，本地标识填 " + pki.DNSIdentity(d.ID) + "。不同版本和厂商支持不同，若无该选项不能保证免装客户端。\r\n\r\n解绑会撤销该证书、阻止重连并断开现有连接。证书可被复制，不能视为硬件锁定。按管理员配置分流内网和指定公网 IPv4，其余互联网流量保持原路径，不接管 IPv6。管理员修改当前用户的访问规则后，Apple 和 Android 请断开后重新连接；Windows 请重新下载此配置包，解压后运行 update-windows-routes.ps1（不需要重新安装证书）。\r\n"
 	files := map[string][]byte{"certificate.json": metadata, "SynoVPN-Device.p12": pfx, "SynoVPN-Server-CA.cer": serverRoot.Raw, "SynoVPN-Client-CA.cer": issuer.Raw, "使用说明.txt": []byte(instructions)}
+	if d.Platform == "android" {
+		data, err := strongSwanProfile(c, d, pfx, serverRoot)
+		if err != nil {
+			return File{}, err
+		}
+		files["SynoVPN-Android.sswan"] = data
+		files["使用说明.txt"] = []byte("设备：" + d.Name + "\r\n\r\nAndroid strongSwan 导入\r\n1. 安装官方 strongSwan VPN Client。\r\n2. 解压此 ZIP，在 strongSwan 菜单选择“导入 VPN 配置”，选择 SynoVPN-Android.sswan；无需手填服务器、标识或分流目标。\r\n3. 点击“从 VPN 配置导入证书”，按 Android 系统提示安装。证书导入口令：" + importPassword + "\r\n   该口令仅用于安装证书，不是 DSM 密码或 VPN 登录密码。若系统未自动选中，请选择刚导入的本设备证书并允许 strongSwan 使用。\r\n4. 保存配置，连接并确认 Android VPN 授权。证书和 VPN 权限确认仍需本人操作。\r\n\r\n只将管理员允许的内网/指定公网 IPv4 交给 VPN，其他 IPv4 与 IPv6 流量保持原网络。请勿在 Android 开启“阻止不使用 VPN 的连接”，否则非 VPN 流量可能被系统拦截。DNS 由网关提供；如需使用内网 DNS，该 DNS IP 也应在允许范围内。\r\n管理员修改访问规则后，请重新下载并导入本设备配置（同设备会更新原连接），断开后重连；仅重连不会刷新导入文件中的本地分流列表。服务器仍会独立拒绝未授权目标。\r\n\r\n此文件内含设备私钥，ZIP、sswan 和口令不得分享，导入后删除下载副本。无需再次手动安装服务器 CA 到系统全局证书库。解绑会撤销证书并阻止原配置及其复制件重连。\r\n")
+	}
 	if d.Platform == "windows" {
 		files["setup-windows.ps1"] = []byte(windowsScript)
 		files["install-windows.cmd"] = []byte(windowsLauncher)

@@ -153,3 +153,57 @@ func TestWindowsExportUsesOnlyTheOwnersEffectiveRoutes(t *testing.T) {
 		t.Fatal("missing route metadata")
 	}
 }
+
+func TestAndroidStrongSwanExportUsesOnlyOwnerPolicy(t *testing.T) {
+	a, _ := app(t)
+	w := req(a, "POST", "/api/devices", "alice", `{"name":"Android import test","platform":"android"}`)
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var device struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &device); err != nil {
+		t.Fatal(err)
+	}
+	if w = req(a, "POST", "/api/admin/user-routes", "manager", `{"owner":"alice","routes":["192.168.1.10","8.8.8.0/24"]}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	f, status, err := a.deviceProfile("alice", device.ID)
+	if err != nil || status != 200 {
+		t.Fatal(status, err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(f.Data), int64(len(f.Data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range z.File {
+		if entry.Name != "SynoVPN-Android.sswan" {
+			continue
+		}
+		r, err := entry.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sswan struct {
+			Split struct{ Subnets []string } `json:"split-tunneling"`
+		}
+		err = json.NewDecoder(r).Decode(&sswan)
+		r.Close()
+		if err != nil || !slices.Equal(sswan.Split.Subnets, []string{"192.168.1.10/32", "8.8.8.0/24"}) {
+			t.Fatal("Android profile leaked inherited or other user routes", err)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("missing strongSwan import file")
+	}
+	if foreign, code, denied := a.deviceProfile("bob", device.ID); code < 400 || denied == nil || len(foreign.Data) != 0 {
+		t.Fatal("cross-owner certificate export allowed", code)
+	}
+	if w = req(a, "POST", "/api/admin/user-routes", "manager", `{"owner":"alice","routes":[]}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if _, status, _ = a.deviceProfile("alice", device.ID); status != 403 {
+		t.Fatal("denied user can export a VPN profile", status)
+	}
+}
