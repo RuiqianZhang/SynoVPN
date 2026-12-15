@@ -169,7 +169,7 @@ func TestWindowsAndAndroidBundlesHaveCertificatesNotLoginCredentials(t *testing.
 			if !strings.Contains(s, "-Verb RunAs") || !strings.Contains(s, "-EncodedCommand") || strings.Contains(s, "#Requires -RunAsAdministrator") {
 				t.Fatal("Windows setup cannot request elevation")
 			}
-			if !strings.Contains(s, "-AuthenticationMethod MachineCertificate") || strings.Contains(s, "-AuthenticationMethod Eap") {
+			if !strings.Contains(s, "AuthenticationMethod = 'MachineCertificate'") {
 				t.Fatal("wrong Windows authentication")
 			}
 		}
